@@ -43,3 +43,15 @@ def test_gap_and_duplicate_do_not_train():
     assert model.process_reading(SensorReading(1000, 19, 5)).readiness == "degraded"
     assert model.process_reading(SensorReading(3000, 19, 5)).is_open is None
     assert model.thermal.trusted_seconds == 0
+
+def test_persisted_predictive_parameters_do_not_restore_old_open_state():
+    model = PredictiveEngine()
+    for minute in range(0, 181, 5):
+        model.process_reading(SensorReading(minute*60, 21, 5))
+    saved = model.export_model()
+    restored = PredictiveEngine()
+    assert restored.restore_model(saved, now=181*60)
+    assert restored.thermal.ready
+    assert restored.previous is None
+    assert restored.probability == 0.05
+    assert not restored.restore_model({**saved, "coefficients": [float("nan"), 0, 1, 0]}, now=181*60)

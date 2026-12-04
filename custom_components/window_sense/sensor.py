@@ -185,6 +185,10 @@ class WindowSenseReadinessSensor(CoordinatorEntity[WindowSenseCoordinator], Sens
         self._attr_device_info = {"identifiers": {(DOMAIN, entry.entry_id)}, "name": entry.title}
 
     @property
+    def available(self) -> bool:
+        return True
+
+    @property
     def native_value(self) -> str:
         data = self.coordinator.data
         if data is None or not self.coordinator.last_update_success:
