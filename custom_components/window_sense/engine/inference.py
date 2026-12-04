@@ -140,8 +140,18 @@ class WindowInferenceEngine:
         # 1. Extract rolling temporal and psychrometric features using current expected baseline
         features = self.feature_extractor.extract(self.baseline_model.expected_temp)
 
-        # 2. Update change-point detector
-        cp_active = self.change_point.update(features.thermal_residual)
+        # The legacy detector must not latch after recovery. A directional
+        # reversal away from outdoor conditions is candidate closure evidence.
+        recovering = (
+            self.is_open and abs(features.temp_diff) >= self.min_gradient
+            and features.temp_rate * features.temp_diff > 0
+            and abs(features.temp_rate) >= 0.5
+        )
+        if recovering or abs(features.thermal_residual) <= 0.25:
+            self.change_point.reset()
+            cp_active = False
+        else:
+            cp_active = self.change_point.update(features.thermal_residual)
         if cp_active:
             self.last_change_point_time = reading.timestamp
 
@@ -152,6 +162,12 @@ class WindowInferenceEngine:
             min_gradient=self.min_gradient,
             is_currently_open=self.is_open,
         )
+
+        # A cold room alone is not evidence of ongoing ventilation. The
+        # legacy model treats sustained reversal as closure evidence.
+        if recovering:
+            evidence.final_confidence = min(evidence.final_confidence, self.close_threshold)
+            evidence.primary_reason = "Room temperature is moving away from outdoor conditions; possible closure."
 
         # 4. Determine detection quality based on sensor availability
         quality = self._assess_quality(reading, features)

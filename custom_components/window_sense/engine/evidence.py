@@ -89,8 +89,8 @@ class EvidenceScorer:
         # 6. Psychrometric Outdoor Humidity Coupling
         if features.indoor_abs_humidity is not None and features.outdoor_abs_humidity is not None:
             ah_diff = features.indoor_abs_humidity - features.outdoor_abs_humidity
-            if abs(ah_diff) < 1.2:
-                ev.humidity_matches_outdoor = 0.9
+            if abs(ah_diff) < 1.2 and abs(features.humidity_delta_5m) > 0.3:
+                ev.humidity_matches_outdoor = 0.8
             elif features.humidity_delta_5m < -0.3 and features.indoor_abs_humidity > features.outdoor_abs_humidity:
                 ev.humidity_matches_outdoor = 0.8
             elif features.humidity_delta_5m > 0.3 and features.indoor_abs_humidity < features.outdoor_abs_humidity:

@@ -402,7 +402,7 @@ class AdaptiveBaselineModel:
         self.recovery_sample_count += 1
 
         # Condition A: Indoor temperature has recovered to near pre-event baseline (within 0.5°C)
-        has_thermally_recovered = indoor_temp >= (self.pre_event_baseline - 0.5)
+        has_thermally_recovered = abs(indoor_temp - self.pre_event_baseline) <= 0.5
 
         # Condition B: Extended recovery dwell (at least 35 min) and temperature is stable/warming
         extended_dwell_reached = self.recovery_sample_count >= 35 and temp_rate > -0.2
