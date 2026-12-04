@@ -12,7 +12,7 @@ The current development target is Home Assistant 2026.12. Older versions have no
 
 ## Inputs
 
-Required: indoor and outdoor temperature sensors. Optional: indoor and outdoor humidity, reference-room temperature and HVAC state. More inputs are planned.
+Required: indoor and outdoor temperature sensors. Optional: indoor and outdoor humidity, reference-room temperature and HVAC state. Experimental options include CO₂, occupancy, near-window temperature and heating demand.
 
 The inferred binary sensor and confidence sensor are experimental. The confidence is a heuristic score, not a calibrated probability. Sensor placement, update intervals, weather, heating and other ventilation sources affect detection. Similar indoor/outdoor conditions may make inference impossible.
 
@@ -29,9 +29,9 @@ python testbed/replay.py
 
 The single pure-Python inference engine lives in `custom_components/window_sense/engine/` and ships with the integration. Tests and replay use the same source. Existing tests are synthetic; real labelled observations are required before accuracy or latency claims can be made.
 
-See [algorithm notes](docs/algorithm.md) and [sensor guidance](docs/sensor-requirements.md). The algorithm notes describe the legacy approach and will be revised as the model evolves.
+See [algorithm notes](docs/algorithm.md) and [sensor guidance](docs/sensor-requirements.md). The algorithm notes describe the legacy and experimental approaches.
 
-See [evaluation and replay instructions](docs/evaluation.md) for comparing models on labelled histories.
+See [evaluation, history export and replay instructions](docs/evaluation.md) for comparing models on labelled histories.
 
 
 ### Experimental comparison

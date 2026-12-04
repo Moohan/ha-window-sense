@@ -137,8 +137,8 @@ def replay(readings: Iterable[LabelledReading], model: str = "legacy") -> list[P
     for sample in readings:
         state = engine.process_reading(sample.reading)
         if model == "legacy":
-            predicted = state.is_open if state.readiness == "ready" else None
-            score, reason = state.confidence, state.primary_reason
+            predicted = state.is_open if state.readiness == "ready" and abs(state.temperature_diff) >= engine.min_gradient else None
+            score, reason = state.confidence if predicted is not None else None, state.primary_reason
         elif model == "predictive":
             predicted, score, reason = state.is_open, state.score, state.reason
         else:
@@ -192,16 +192,16 @@ def evaluate(rows: list[Prediction]) -> dict:
         end = a_end + 1
         if end < len(rows) and rows[end].actual_open is False and rows[end].timestamp - rows[a_end].timestamp <= MAX_GAP:
             cursor = end
+            closed = False
             while cursor < len(rows) and rows[cursor].actual_open is False:
                 if cursor > end and rows[cursor].timestamp - rows[cursor-1].timestamp > MAX_GAP:
                     break
                 if rows[cursor].predicted_open is False:
                     closure_latencies.append(rows[cursor].timestamp - rows[end].timestamp)
+                    closed = True
                     break
                 cursor += 1
-            else:
-                cursor = len(rows)
-            if cursor == len(rows) or rows[cursor].actual_open is not False or rows[cursor].predicted_open is not False:
+            if not closed:
                 closure_misses += 1
     false_events = 0
     unscored_events = 0

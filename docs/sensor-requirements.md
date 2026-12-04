@@ -1,19 +1,20 @@
-# Sensor Requirements & Placement Recommendations
+# Sensor requirements
 
-To ensure optimal detection speed (<5 minutes) and zero nuisance false alarms, follow these sensor recommendations:
+Required: an indoor temperature sensor and an outdoor temperature sensor or
+weather entity. Temperature units must be °C, °F or K.
 
-## 1. Sensor Hardware Recommendations
-- **Resolution**: 0.1°C temperature resolution and 1% RH resolution.
-- **Reporting Interval**:
-  - **Ideal**: Report on 0.1°C change or at least once every 60 seconds.
-  - **Acceptable**: Maximum heartbeat reporting period $\le 3\text{ minutes}$.
-- **Protocols**: Zigbee 3.0 (e.g., Aqara, Sonoff, Tuya, Heiman) or ESPHome BLE / WiFi sensors.
+Optional: humidity indoors/outdoors, adjacent reference-room temperature, HVAC
+action, near-window temperature, CO₂, occupancy and heating demand (%). Some
+inputs are specific to the experimental predictive model. A contact sensor can
+provide evaluation labels but is never required for inference.
 
-## 2. Sensor Placement Guidelines
-- **Height**: 1.2m to 1.6m above the floor (breathing/living zone).
-- **Distance from Windows**: 1.5m to 3.5m from the exterior window. Placing directly on the sill produces extreme localized flutter; placing across a large room increases detection latency.
-- **Direct Sunlight**: Keep sensor away from direct solar exposure (avoid thermal radiation bias).
-- **Radiator/HVAC Proximity**: Keep at least 1.5m away from direct convection heat sources or AC supply registers.
+Prefer 0.1°C resolution and reports at intervals of 1–5 minutes. The current
+runtime treats indoor temperature as stale after 15 minutes and outdoor
+temperature after 90 minutes. Slow reporting and sensor quantisation may obscure
+short opening events.
 
-## 3. Optional Reference Sensor Placement
-- Having an indoor reference sensor in a hallway or adjacent interior room substantially enhances false positive immunity against central heating setbacks or house-wide cooling.
+Place the primary sensor away from radiators, direct sunlight and draughts.
+A separate sensor near an opening can provide local contrast; an adjacent-room
+reference helps identify shared disturbances. Neither guarantees detection.
+When indoor and outdoor conditions are similar there may be insufficient
+environmental evidence to infer a window state.

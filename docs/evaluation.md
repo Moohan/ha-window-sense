@@ -39,3 +39,46 @@ The candidate is **not** the Home Assistant runtime default. Its score is
 model-conditioned and uncalibrated; it is an experimental comparator, not
 validated performance. The short example fixture will intentionally remain
 in learning state for this candidate.
+
+
+## Export real Recorder data
+
+Run the read-only exporter from a trusted local machine with Python 3.11+.
+Create a Home Assistant long-lived access token and set the environment
+variables without committing them or including them in the URL. Use HTTPS
+unless connecting to a trusted private network.
+
+Example mapping file (replace IDs):
+
+```json
+{
+  "indoor_temp": "sensor.bedroom_temperature",
+  "outdoor_temp": "sensor.outdoor_temperature",
+  "indoor_rh": "sensor.bedroom_humidity",
+  "outdoor_rh": "sensor.outdoor_humidity",
+  "hvac": "climate.bedroom",
+  "actual_open": "binary_sensor.bedroom_window"
+}
+```
+
+```sh
+export HA_URL=http://homeassistant.local:8123
+read -rs HA_TOKEN; export HA_TOKEN
+python -m testbed.export_history --mapping mapping.json \
+  --start 2026-11-20T00:00:00+00:00 --end 2026-11-27T00:00:00+00:00 \
+  --output bedroom.json
+unset HA_TOKEN
+python -m testbed.replay --file bedroom.json --model all --output comparison.json
+```
+
+The exporter queries selected entity history in daily chunks and aligns values
+at recorded indoor temperature updates, never using future observations.
+Other supported mapping fields: ref_temp, near_window_temp, co2, outdoor_co2,
+occupancy and heating_power (a percentage sensor). Outdoor temperature and
+humidity may both map to a weather entity. Contact labels are optional;
+labels without an observed prior state remain unknown. Recorder may omit
+unchanged reports and attribute-only changes; the output is not a full live
+telemetry reconstruction. Gaps and label uncertainty must be considered
+when interpreting metrics. Export files omit entity IDs but still contain
+private timestamps and measurements; keep them local unless deliberately
+anonymised and shared.
