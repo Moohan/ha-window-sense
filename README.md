@@ -26,3 +26,5 @@ python testbed/replay.py
 The single pure-Python inference engine lives in `custom_components/window_sense/engine/` and ships with the integration. Tests and replay use the same source. Existing tests are synthetic; real labelled observations are required before accuracy or latency claims can be made.
 
 See [algorithm notes](docs/algorithm.md) and [sensor guidance](docs/sensor-requirements.md). The algorithm notes describe the legacy approach and will be revised as the model evolves.
+
+See [evaluation and replay instructions](docs/evaluation.md) for comparing models on labelled histories.
