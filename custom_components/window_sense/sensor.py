@@ -8,6 +8,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.helpers.entity import EntityCategory
 from homeassistant.const import PERCENTAGE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -37,6 +38,8 @@ async def async_setup_entry(
 class WindowSenseBaselineLearningSensor(CoordinatorEntity[WindowSenseCoordinator], SensorEntity):
     """Sensor tracking whether baseline learning is currently active, slowed, or frozen."""
 
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
     _attr_has_entity_name = True
     _attr_icon = "mdi:brain"
 
@@ -113,6 +116,8 @@ class WindowSenseConfidenceSensor(CoordinatorEntity[WindowSenseCoordinator], Sen
 class WindowSenseThermalResidualSensor(CoordinatorEntity[WindowSenseCoordinator], SensorEntity):
     """Sensor tracking thermal residual deviation from expected room equilibrium."""
 
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
     _attr_has_entity_name = True
     _attr_device_class = SensorDeviceClass.TEMPERATURE
     _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
@@ -139,6 +144,8 @@ class WindowSenseThermalResidualSensor(CoordinatorEntity[WindowSenseCoordinator]
 class WindowSenseRateSensor(CoordinatorEntity[WindowSenseCoordinator], SensorEntity):
     """Sensor tracking rate of temperature change (°C/h)."""
 
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
     _attr_has_entity_name = True
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_native_unit_of_measurement = "°C/h"

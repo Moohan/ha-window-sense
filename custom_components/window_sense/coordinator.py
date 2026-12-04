@@ -1,13 +1,14 @@
 """DataUpdateCoordinator for WindowSense integration."""
 import logging
+import math
 import time
 from datetime import timedelta
 from typing import Optional, Dict, Any
 
-from homeassistant.core import HomeAssistant, State
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.storage import Store
 
 from .engine.const import (
     DOMAIN,
@@ -43,10 +44,14 @@ class WindowSenseCoordinator(DataUpdateCoordinator[WindowState]):
         super().__init__(
             hass,
             _LOGGER,
+            config_entry=entry,
             name=f"{DOMAIN}_{entry.title}",
             update_interval=timedelta(seconds=60),
         )
         self.entry = entry
+        self.store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
+        self._last_indoor_report: float | None = None
+        self._last_saved: float = 0.0
 
         # Extract config values
         cfg = entry.data
@@ -75,50 +80,111 @@ class WindowSenseCoordinator(DataUpdateCoordinator[WindowState]):
         self.reference_temp_entity = cfg.get(CONF_REFERENCE_TEMP)
         self.hvac_entity = cfg.get(CONF_HVAC)
 
-    def _parse_float(self, entity_id: Optional[str]) -> Optional[float]:
-        """Safely parses float from entity state."""
-        if not entity_id:
-            return None
-        state = self.hass.states.get(entity_id)
-        if not state or state.state in ("unknown", "unavailable"):
-            return None
+    async def _async_setup(self) -> None:
+        """Restore validated baseline parameters; never restore an old window state."""
         try:
-            return float(state.state)
-        except (ValueError, TypeError):
-            return None
+            data = await self.store.async_load()
+            if data and data.get("sources") == self._model_sources():
+                self.engine.restore_model(data.get("model"), now=time.time())
+        except (ValueError, TypeError, OSError):
+            _LOGGER.warning("Could not restore Window Sense model; learning again")
 
-    def _get_hvac_state(self) -> str:
-        """Determines current HVAC state string."""
+    def _model_sources(self) -> list[str | None]:
+        return [self.indoor_temp_entity, self.outdoor_temp_entity,
+                self.indoor_humidity_entity, self.outdoor_humidity_entity,
+                self.reference_temp_entity, self.hvac_entity]
+
+    def _stored_data(self) -> dict:
+        return {"sources": self._model_sources(),
+                "model": self.engine.export_model()}
+
+    async def async_save_model(self) -> None:
+        """Save compact learned state on unload."""
+        if self.engine.last_reading_time is not None:
+            await self.store.async_save(self._stored_data())
+
+    def _read_number(self, entity_id: str | None, *, now: float,
+                     max_age: float, temperature: bool = False,
+                     humidity: bool = False) -> tuple[float | None, float | None]:
+        if not entity_id:
+            return None, None
+        state = self.hass.states.get(entity_id)
+        if state is None:
+            return None, None
+        stamp = getattr(state, "last_reported", state.last_updated).timestamp()
+        if now - stamp > max_age or stamp > now + 5:
+            return None, None
+        try:
+            value = float(state.state)
+        except (ValueError, TypeError):
+            return None, None
+        if not math.isfinite(value):
+            return None, None
+        if temperature:
+            unit = state.attributes.get("unit_of_measurement")
+            if unit == "°F":
+                value = (value - 32) * 5 / 9
+            elif unit == "K":
+                value -= 273.15
+            elif unit != "°C":
+                return None, None
+            if not -80 <= value <= 80:
+                return None, None
+        if humidity and not 0 <= value <= 100:
+            return None, None
+        return value, stamp
+
+    def _get_hvac_state(self) -> str | None:
         if not self.hvac_entity:
-            return "idle"
+            return None
         state = self.hass.states.get(self.hvac_entity)
-        if not state or state.state in ("unknown", "unavailable"):
-            return "idle"
-        return str(state.state).lower()
+        if state is None or state.state in ("unknown", "unavailable"):
+            return None
+        if self.hvac_entity.startswith("climate."):
+            action = state.attributes.get("hvac_action")
+        else:
+            action = state.state
+        return action if action in ("heating", "cooling", "idle", "off") else None
 
     async def _async_update_data(self) -> WindowState:
-        """Polls current sensors, constructs a SensorReading, and updates engine."""
-        indoor_temp = self._parse_float(self.indoor_temp_entity)
-        outdoor_temp = self._parse_float(self.outdoor_temp_entity)
-
-        if indoor_temp is None or outdoor_temp is None:
+        """Evaluate new measurements, preserving source report times."""
+        now = time.time()
+        indoor, stamp = self._read_number(
+            self.indoor_temp_entity, now=now, max_age=900, temperature=True
+        )
+        outdoor, _ = self._read_number(
+            self.outdoor_temp_entity, now=now, max_age=5400, temperature=True
+        )
+        if indoor is None or outdoor is None or stamp is None:
+            self.engine.invalidate_observations()
+            self._last_indoor_report = None
+            raise UpdateFailed("Required temperature data missing, invalid or stale")
+        if self._last_indoor_report is not None and stamp <= self._last_indoor_report:
             if self.data is not None:
                 return self.data
-            raise UpdateFailed("Indoor or outdoor temperature entity unavailable")
+            raise UpdateFailed("Waiting for a new indoor temperature report")
 
         reading = SensorReading(
-            timestamp=time.time(),
-            indoor_temp=indoor_temp,
-            outdoor_temp=outdoor_temp,
-            indoor_humidity=self._parse_float(self.indoor_humidity_entity),
-            outdoor_humidity=self._parse_float(self.outdoor_humidity_entity),
-            reference_temp=self._parse_float(self.reference_temp_entity),
+            timestamp=stamp,
+            indoor_temp=indoor,
+            outdoor_temp=outdoor,
+            indoor_humidity=self._read_number(
+                self.indoor_humidity_entity, now=now, max_age=900, humidity=True
+            )[0],
+            outdoor_humidity=self._read_number(
+                self.outdoor_humidity_entity, now=now, max_age=5400, humidity=True
+            )[0],
+            reference_temp=self._read_number(
+                self.reference_temp_entity, now=now, max_age=900, temperature=True
+            )[0],
             hvac_state=self._get_hvac_state(),
         )
-
         try:
-            state = self.engine.process_reading(reading)
-            return state
-        except Exception as err:
-            _LOGGER.exception("Error processing window state in WindowSense: %s", err)
-            raise UpdateFailed(f"Inference calculation error: {err}") from err
+            result = self.engine.process_reading(reading)
+        except ValueError as err:
+            raise UpdateFailed(str(err)) from err
+        self._last_indoor_report = stamp
+        if now - self._last_saved >= 600:
+            self.store.async_delay_save(self._stored_data, 30)
+            self._last_saved = now
+        return result

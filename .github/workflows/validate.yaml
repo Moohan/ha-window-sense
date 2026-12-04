@@ -32,3 +32,12 @@ jobs:
           cp -r custom_components/window_sense "$temp/"
           cd "$temp"
           PYTHONPATH="$temp/window_sense" python -c 'from engine import WindowInferenceEngine; WindowInferenceEngine()'
+  home-assistant:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - run: python -m pip install -e '.[ha]'
+      - run: python -m pytest -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -p no:respx tests_ha

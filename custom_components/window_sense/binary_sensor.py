@@ -49,7 +49,7 @@ class WindowSenseBinarySensor(CoordinatorEntity[WindowSenseCoordinator], BinaryS
     @property
     def is_on(self) -> Optional[bool]:
         """Returns True if the window is inferred to be open."""
-        if self.coordinator.data is None:
+        if self.coordinator.data is None or self.coordinator.data.readiness != "ready":
             return None
         return self.coordinator.data.is_open
 
@@ -62,6 +62,7 @@ class WindowSenseBinarySensor(CoordinatorEntity[WindowSenseCoordinator], BinaryS
 
         return {
             "confidence_percent": round(data.confidence * 100),
+            "model_readiness": data.readiness,
             "detection_quality": data.detection_quality,
             "primary_reason": data.primary_reason,
             "thermal_residual_c": round(data.thermal_residual, 2),

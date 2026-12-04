@@ -1,6 +1,7 @@
 """Diagnostics support for WindowSense."""
 from typing import Any, Dict
 
+from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
@@ -16,8 +17,8 @@ async def async_get_config_entry_diagnostics(
     data = coordinator.data
 
     diagnostics: Dict[str, Any] = {
-        "entry_data": dict(entry.data),
-        "entry_options": dict(entry.options),
+        "entry_data": async_redact_data(dict(entry.data), {key for key, value in entry.data.items() if isinstance(value, str)}),
+        "entry_options": async_redact_data(dict(entry.options), {key for key, value in entry.options.items() if isinstance(value, str)}),
         "engine_settings": {
             "open_threshold": coordinator.engine.open_threshold,
             "close_threshold": coordinator.engine.close_threshold,
@@ -33,6 +34,7 @@ async def async_get_config_entry_diagnostics(
     if data:
         diagnostics["current_state"] = {
             "is_open": data.is_open,
+            "readiness": data.readiness,
             "confidence": data.confidence,
             "detection_quality": data.detection_quality,
             "baseline_learning": {

@@ -74,6 +74,7 @@ class WindowState:
     close_persistence_counter: int
     state_changed: bool
     baseline_trust: BaselineTrustState
+    readiness: str = "learning"
 
 
 class WindowInferenceEngine:
@@ -111,9 +112,23 @@ class WindowInferenceEngine:
         self.last_change_point_time: Optional[float] = None
         self.last_reading_time: Optional[float] = None
         self.last_state: Optional[WindowState] = None
+        self._first_observation: float | None = None
+        self._open_since: float | None = None
+        self._close_since: float | None = None
 
     def process_reading(self, reading: SensorReading) -> WindowState:
         """Processes an incoming sensor reading and updates the inferred state machine."""
+        if not math.isfinite(reading.timestamp):
+            raise ValueError("Invalid reading timestamp")
+        if self.last_reading_time is not None and reading.timestamp <= self.last_reading_time:
+            if self.last_state is not None:
+                return self.last_state
+            raise ValueError("Out-of-order reading")
+        gap = self.last_reading_time is not None and reading.timestamp - self.last_reading_time > 900
+        if gap:
+            self.invalidate_observations()
+        if self._first_observation is None:
+            self._first_observation = reading.timestamp
         self.feature_extractor.add_reading(reading)
 
         # Initialize baseline on very first reading if not yet initialized
@@ -145,25 +160,33 @@ class WindowInferenceEngine:
         prev_is_open = self.is_open
 
         if not self.is_open:
-            # Condition to enter OPEN state
+            self._close_since = None
             if evidence.final_confidence >= self.open_threshold:
-                self.open_persistence_counter += 1
-                if self.open_persistence_counter >= self.open_persistence_min:
+                if self._open_since is None:
+                    self._open_since = reading.timestamp
+                self.open_persistence_counter = int((reading.timestamp - self._open_since) / 60)
+                if reading.timestamp - self._open_since >= self.open_persistence_min * 60:
                     self.is_open = True
+                    self._open_since = None
                     self.open_persistence_counter = 0
             else:
-                self.open_persistence_counter = max(0, self.open_persistence_counter - 1)
+                self._open_since = None
+                self.open_persistence_counter = 0
         else:
-            # Condition to return to CLOSED state
+            self._open_since = None
             if evidence.final_confidence <= self.close_threshold:
-                self.close_persistence_counter += 1
-                if self.close_persistence_counter >= self.close_persistence_min:
+                if self._close_since is None:
+                    self._close_since = reading.timestamp
+                self.close_persistence_counter = int((reading.timestamp - self._close_since) / 60)
+                if reading.timestamp - self._close_since >= self.close_persistence_min * 60:
                     self.is_open = False
+                    self._close_since = None
                     self.close_persistence_counter = 0
                     self.change_point.reset()
                     self.last_change_point_time = None
             else:
-                self.close_persistence_counter = max(0, self.close_persistence_counter - 1)
+                self._close_since = None
+                self.close_persistence_counter = 0
 
         state_changed = prev_is_open != self.is_open
 
@@ -220,9 +243,50 @@ class WindowInferenceEngine:
             close_persistence_counter=self.close_persistence_counter,
             state_changed=state_changed,
             baseline_trust=trust_state,
+            readiness=("ready" if features.sample_count >= 3 and reading.timestamp - self._first_observation >= 300 and trust_state.confidence_band != "invalid" else "learning"),
         )
         self.last_state = current_state
         return current_state
+
+    def invalidate_observations(self) -> None:
+        """Discard transient evidence across missing data; retain learned parameters."""
+        self.feature_extractor.history.clear()
+        self.change_point.reset()
+        self.last_change_point_time = None
+        self._first_observation = None
+        self._open_since = None
+        self._close_since = None
+        self.open_persistence_counter = 0
+        self.close_persistence_counter = 0
+        if self.last_state is not None:
+            self.last_state.readiness = "learning"
+
+    def export_model(self) -> dict:
+        """Export compact model parameters without a remembered window state."""
+        return {"timestamp": self.last_reading_time,
+                "expected_temp": self.baseline_model.expected_temp,
+                "conductance": self.baseline_model.learned_conductance}
+
+    def restore_model(self, data: Any, *, now: float) -> bool:
+        """Reject invalid, expired or future model data."""
+        if not isinstance(data, dict):
+            return False
+        try:
+            stamp, expected, conductance = (
+                float(data[key]) for key in ("timestamp", "expected_temp", "conductance")
+            )
+        except (KeyError, ValueError, TypeError):
+            return False
+        if (not all(math.isfinite(x) for x in (stamp, expected, conductance))
+                or not 0 <= now - stamp <= 30 * 86400
+                or not -40 <= expected <= 60 or not 0.01 <= conductance <= 0.4):
+            return False
+        model = self.baseline_model
+        model.expected_temp = expected
+        model.pre_event_baseline = expected
+        model.clean_snapshots = [expected]
+        model.learned_conductance = conductance
+        return True
 
     def _assess_quality(self, reading: SensorReading, features: ExtractedFeatures) -> str:
         """Determines quality rating based on sensor complement and sample health."""
