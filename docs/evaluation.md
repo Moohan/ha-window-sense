@@ -25,3 +25,17 @@ sensor histories and independently record actual opening/closing events to
 evaluate real conditions. Split data by time and hold out rooms/homes; never
 optimise on the same events used for final reporting. Report performance by
 sensor complement, thermal contrast, season and reporting interval.
+
+
+## Experimental physics candidate
+
+`--model predictive` evaluates an adaptive closed-room thermal regression
+against a mixture of additional outside-exchange models. It uses a
+continuous-time two-state prior and abstains when its model is immature or
+the available channels have little environmental contrast. Optional replay
+columns include `co2`, `outdoor_co2` (ppm), `occupancy` (boolean),
+`pressure_hpa` and signed normalised `heating_power` (-1 cooling to +1 heating).
+The candidate is **not** the Home Assistant runtime default. Its score is
+model-conditioned and uncalibrated; it is an experimental comparator, not
+validated performance. The short example fixture will intentionally remain
+in learning state for this candidate.

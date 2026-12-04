@@ -29,7 +29,7 @@ def calc_absolute_humidity(temp_c: float, rh_percent: float) -> float:
     
     Formula: AH = (216.7 * P_actual_hPa) / (T_Celsius + 273.15)
     Unlike relative humidity, absolute humidity represents the actual mass of water
-    vapor per unit volume of air, invariant to temperature changes alone.
+    vapor per unit volume of air; humidity ratio is preferable for mixing models.
     """
     if temp_c is None or rh_percent is None:
         return 0.0
@@ -59,6 +59,12 @@ class SensorReading:
     outdoor_humidity: Optional[float] = None
     reference_temp: Optional[float] = None
     hvac_state: Optional[str] = "idle"
+    co2: float | None = None
+    outdoor_co2: float | None = None
+    occupancy: bool | None = None
+    pressure_hpa: float | None = None
+    heating_power: float | None = None
+    near_window_temp: float | None = None
 
 
 @dataclass

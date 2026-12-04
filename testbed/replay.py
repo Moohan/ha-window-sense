@@ -20,6 +20,7 @@ from typing import Callable, Iterable
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "custom_components/window_sense"))
 from engine.features import SensorReading
 from engine.inference import WindowInferenceEngine
+from engine.predictive import PredictiveEngine
 
 MAX_GAP = 900.0
 
@@ -100,6 +101,12 @@ def load_readings(path: Path) -> list[LabelledReading]:
             outdoor_humidity=number(item, "outdoor_rh"),
             reference_temp=number(item, "ref_temp"),
             hvac_state=item.get("hvac") or None,
+            co2=number(item, "co2"),
+            outdoor_co2=number(item, "outdoor_co2"),
+            occupancy=label(item.get("occupancy")),
+            pressure_hpa=number(item, "pressure_hpa"),
+            heating_power=number(item, "heating_power"),
+            near_window_temp=number(item, "near_window_temp"),
         )
         result.append(LabelledReading(reading, label(item.get("actual_open"))))
     return result
@@ -124,13 +131,16 @@ class RateComparator:
 
 
 def replay(readings: Iterable[LabelledReading], model: str = "legacy") -> list[Prediction]:
-    engine = WindowInferenceEngine() if model == "legacy" else RateComparator()
+    engines = {"legacy": WindowInferenceEngine, "rate": RateComparator, "predictive": PredictiveEngine}
+    engine = engines[model]()
     results = []
     for sample in readings:
         state = engine.process_reading(sample.reading)
         if model == "legacy":
             predicted = state.is_open if state.readiness == "ready" else None
             score, reason = state.confidence, state.primary_reason
+        elif model == "predictive":
+            predicted, score, reason = state.is_open, state.score, state.reason
         else:
             predicted, score, reason = state
         results.append(Prediction(sample.reading.timestamp, sample.actual_open, predicted, score, reason))
@@ -238,11 +248,11 @@ def evaluate(rows: list[Prediction]) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--file", type=Path, default=Path(__file__).resolve().parents[1] / "tests/fixtures/sample_readings.json")
-    parser.add_argument("--model", choices=("legacy", "rate", "all"), default="all")
+    parser.add_argument("--model", choices=("legacy", "rate", "predictive", "all"), default="all")
     parser.add_argument("--output", type=Path, help="Write complete JSON predictions and metrics")
     args = parser.parse_args()
     readings = load_readings(args.file)
-    models = ("legacy", "rate") if args.model == "all" else (args.model,)
+    models = ("legacy", "rate", "predictive") if args.model == "all" else (args.model,)
     report = {}
     for model in models:
         predictions = replay(readings, model)
