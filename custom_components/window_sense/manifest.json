@@ -1,0 +1,13 @@
+{
+  "domain": "window_sense",
+  "name": "Window Sense",
+  "codeowners": [
+    "@Moohan"
+  ],
+  "config_flow": true,
+  "documentation": "https://github.com/Moohan/ha-window-sense",
+  "integration_type": "helper",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/Moohan/ha-window-sense/issues",
+  "version": "1.0.0"
+}
