@@ -147,6 +147,15 @@ class PredictiveEngine:
             channels.append(Channel("temperature", reading.indoor_temp - previous.indoor_temp,
                                     self.thermal.predict(previous) * hours, gradient,
                                     math.hypot(0.14, self.thermal.rate_error * hours)))
+        near, next_near = previous.near_window_temp, reading.near_window_temp
+        if (near is not None and next_near is not None
+                and all(math.isfinite(v) and -80 <= v <= 80 for v in (near, next_near))
+                and abs(previous.outdoor_temp - near) >= 2):
+            # A near-window sensor is a separate, correlated, spatial signal.
+            # Its local relaxation towards bulk room temperature is provisional.
+            near_rate = self.thermal.predict(previous) + 0.3 * (previous.indoor_temp - near)
+            channels.append(Channel("near_window_temperature", next_near - near,
+                                    near_rate * hours, previous.outdoor_temp-near, 0.25))
         indoor = self._moisture(previous)
         current = self._moisture(reading)
         outside = self._moisture(previous, outdoor=True)
@@ -220,3 +229,44 @@ class PredictiveEngine:
                   else "Normal thermal behaviour better explains measurements" if decision is False
                   else "Competing explanations remain plausible")
         return PredictiveResult(decision, self.probability, reason, "ready", contributions, expected_rate)
+
+    def export_model(self) -> dict:
+        """Persist only learned parameters, not live probability or history."""
+        return {
+            "timestamp": self.previous.timestamp if self.previous else None,
+            "coefficients": self.thermal.coefficients,
+            "trusted_seconds": self.thermal.trusted_seconds,
+            "trusted_samples": self.thermal.trusted_samples,
+            "rate_error": self.thermal.rate_error,
+            "moisture_drift": self.moisture_drift,
+            "co2_drift": self.co2_drift,
+        }
+
+    def restore_model(self, data: object, *, now: float) -> bool:
+        """Restore a validated model but start with a new state estimate."""
+        if not isinstance(data, dict):
+            return False
+        try:
+            stamp = float(data["timestamp"])
+            coefficients = [float(v) for v in data["coefficients"]]
+            seconds = float(data["trusted_seconds"])
+            samples = int(data["trusted_samples"])
+            rate_error = float(data["rate_error"])
+            moisture = float(data["moisture_drift"])
+            co2 = float(data["co2_drift"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return False
+        values = [stamp, seconds, rate_error, moisture, co2, *coefficients]
+        bounds = ((0,5), (0,5), (0,10), (-5,5))
+        if (len(coefficients) != 4 or not all(math.isfinite(v) for v in values)
+                or not 0 <= now-stamp <= 30*86400
+                or not 0 <= seconds <= 1e10 or not 0 <= samples <= 1e8
+                or not 0.25 <= rate_error <= 3
+                or abs(moisture) > 100 or abs(co2) > 10000
+                or any(not lo <= v <= hi for v, (lo, hi) in zip(coefficients, bounds))):
+            return False
+        self.thermal = ThermalModel(coefficients, seconds, samples, rate_error)
+        self.moisture_drift, self.co2_drift = moisture, co2
+        self.previous = None
+        self.probability = 0.05
+        return True

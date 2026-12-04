@@ -1,0 +1,56 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up Window Sense",
+        "description": "Select indoor and outdoor temperature. Optional sensors provide extra context. The experimental model does not control the main window sensor.",
+        "data": {
+          "name": "Name",
+          "indoor_temp_sensor": "Indoor temperature",
+          "outdoor_temp_sensor": "Outdoor temperature or weather entity",
+          "indoor_humidity_sensor": "Indoor humidity",
+          "outdoor_humidity_sensor": "Outdoor humidity (overrides weather)",
+          "reference_temp_sensor": "Adjacent room temperature",
+          "hvac_sensor": "Climate entity or HVAC action sensor",
+          "co2_sensor": "Indoor CO₂",
+          "outdoor_co2_sensor": "Outdoor CO₂",
+          "occupancy_sensor": "Room occupancy",
+          "near_window_temp_sensor": "Temperature near window (experimental)",
+          "heating_demand_sensor": "Heating demand or valve position (%)",
+          "ground_truth_sensor": "Contact sensor for evaluation only",
+          "experimental_shadow": "Enable experimental predictive model",
+          "bootstrap_history": "Learn from recent Recorder history (experimental)"
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure Window Sense",
+        "data": {
+          "name": "Name",
+          "indoor_temp_sensor": "Indoor temperature",
+          "outdoor_temp_sensor": "Outdoor temperature or weather entity",
+          "indoor_humidity_sensor": "Indoor humidity",
+          "outdoor_humidity_sensor": "Outdoor humidity (overrides weather)",
+          "reference_temp_sensor": "Adjacent room temperature",
+          "hvac_sensor": "Climate entity or HVAC action sensor",
+          "co2_sensor": "Indoor CO₂",
+          "outdoor_co2_sensor": "Outdoor CO₂",
+          "occupancy_sensor": "Room occupancy",
+          "near_window_temp_sensor": "Temperature near window (experimental)",
+          "heating_demand_sensor": "Heating demand or valve position (%)",
+          "ground_truth_sensor": "Contact sensor for evaluation only",
+          "experimental_shadow": "Enable experimental predictive model",
+          "bootstrap_history": "Learn from recent Recorder history (experimental)"
+        }
+      }
+    },
+    "error": {
+      "invalid_name": "Enter a room or helper name.",
+      "invalid_temperature": "Select a valid, currently available temperature source with units.",
+      "duplicate_sources": "Select distinct temperature sources.",
+      "already_configured": "This indoor temperature sensor is already configured."
+    },
+    "abort": {
+      "reconfigure_successful": "Window Sense reconfigured."
+    }
+  }
+}

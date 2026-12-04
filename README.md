@@ -6,6 +6,10 @@ Experimental Home Assistant helper for inferring likely window or external-door 
 
 The repository is under development and has not been validated for production use. For manual testing, copy `custom_components/window_sense` into the corresponding directory under your Home Assistant configuration. Restart Home Assistant and add Window Sense under Settings > Devices & services. The repository uses the standard Marketplace (and legacy HACS) integration layout; no release or catalogue listing is implied.
 
+## Compatibility
+
+The current development target is Home Assistant 2026.12. Older versions have not been validated.
+
 ## Inputs
 
 Required: indoor and outdoor temperature sensors. Optional: indoor and outdoor humidity, reference-room temperature and HVAC state. More inputs are planned.
@@ -28,3 +32,10 @@ The single pure-Python inference engine lives in `custom_components/window_sense
 See [algorithm notes](docs/algorithm.md) and [sensor guidance](docs/sensor-requirements.md). The algorithm notes describe the legacy approach and will be revised as the model evolves.
 
 See [evaluation and replay instructions](docs/evaluation.md) for comparing models on labelled histories.
+
+
+### Experimental comparison
+
+Enable the experimental predictive model in setup or Reconfigure. Its disabled-by-default diagnostic entity **Experimental estimate** can be enabled to record open/closed/unknown predictions and the model score. Optional CO₂, occupancy, near-window temperature and heating demand (%) are used by this model. An optional contact sensor supplies a reference label for evaluation only; it is never fed into either inference model. The main binary sensor remains the legacy detector. Do not connect either model to heating control until you have evaluated it in shadow mode.
+
+Outdoor temperature can be a weather entity; its humidity is used if no separate outdoor humidity entity is selected. Reconfiguration preserves entity identities but changed model inputs cause stored learning to be discarded. Model readiness and inadequate thermal contrast are surfaced as unknown rather than a definitive closed state.

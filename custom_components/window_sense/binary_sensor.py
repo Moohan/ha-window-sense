@@ -51,6 +51,8 @@ class WindowSenseBinarySensor(CoordinatorEntity[WindowSenseCoordinator], BinaryS
         """Returns True if the window is inferred to be open."""
         if self.coordinator.data is None or self.coordinator.data.readiness != "ready":
             return None
+        if abs(self.coordinator.data.temperature_diff) < self.coordinator.engine.min_gradient:
+            return None
         return self.coordinator.data.is_open
 
     @property
@@ -60,24 +62,4 @@ class WindowSenseBinarySensor(CoordinatorEntity[WindowSenseCoordinator], BinaryS
         if not data:
             return {}
 
-        return {
-            "confidence_percent": round(data.confidence * 100),
-            "model_readiness": data.readiness,
-            "detection_quality": data.detection_quality,
-            "primary_reason": data.primary_reason,
-            "thermal_residual_c": round(data.thermal_residual, 2),
-            "temperature_rate_c_per_h": round(data.temperature_rate, 2),
-            "indoor_outdoor_diff_c": round(data.temperature_diff, 1),
-            "open_persistence_count": data.open_persistence_counter,
-            "close_persistence_count": data.close_persistence_counter,
-            "raw_positive_score": round(data.evidence.raw_score, 2),
-            "negative_penalty": round(data.evidence.negative_penalty, 2),
-            "rapid_cooling_score": round(data.evidence.rapid_cooling_faster_than_expected, 2),
-            "humidity_alignment_score": round(data.evidence.humidity_matches_outdoor, 2),
-            "local_divergence_score": round(data.evidence.local_divergence_from_ref_room, 2),
-            "hvac_state": data.features.hvac_state,
-            "baseline_learning_status": data.baseline_trust.status,
-            "baseline_learning_reason": data.baseline_trust.reason,
-            "baseline_trust_factor": round(data.baseline_trust.trust_factor, 2),
-            "baseline_confidence_band": data.baseline_trust.confidence_band,
-        }
+        return {"model_readiness": data.readiness, "primary_reason": data.primary_reason}

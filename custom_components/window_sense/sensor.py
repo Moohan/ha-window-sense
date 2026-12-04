@@ -32,6 +32,8 @@ async def async_setup_entry(
         WindowSenseThermalResidualSensor(coordinator, entry),
         WindowSenseRateSensor(coordinator, entry),
         WindowSenseBaselineLearningSensor(coordinator, entry),
+        WindowSenseReadinessSensor(coordinator, entry),
+        *([WindowSenseShadowSensor(coordinator, entry)] if coordinator.shadow_enabled else []),
     ])
 
 
@@ -110,6 +112,9 @@ class WindowSenseConfidenceSensor(CoordinatorEntity[WindowSenseCoordinator], Sen
     def native_value(self) -> Optional[int]:
         if self.coordinator.data is None:
             return None
+        if (self.coordinator.data.readiness != "ready"
+                or abs(self.coordinator.data.temperature_diff) < self.coordinator.engine.min_gradient):
+            return None
         return int(round(self.coordinator.data.confidence * 100))
 
 
@@ -166,3 +171,59 @@ class WindowSenseRateSensor(CoordinatorEntity[WindowSenseCoordinator], SensorEnt
         if self.coordinator.data is None:
             return None
         return round(self.coordinator.data.temperature_rate, 2)
+
+
+class WindowSenseReadinessSensor(CoordinatorEntity[WindowSenseCoordinator], SensorEntity):
+    """User-facing indication of whether the legacy estimate is usable."""
+    _attr_has_entity_name = True
+    _attr_name = "Readiness"
+    _attr_icon = "mdi:information-outline"
+
+    def __init__(self, coordinator: WindowSenseCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_readiness"
+        self._attr_device_info = {"identifiers": {(DOMAIN, entry.entry_id)}, "name": entry.title}
+
+    @property
+    def native_value(self) -> str:
+        data = self.coordinator.data
+        if data is None or not self.coordinator.last_update_success:
+            return "degraded"
+        if abs(data.temperature_diff) < self.coordinator.engine.min_gradient:
+            return "low_contrast"
+        return data.readiness
+
+
+class WindowSenseShadowSensor(CoordinatorEntity[WindowSenseCoordinator], SensorEntity):
+    """Experimental model output for comparison only, not automation control."""
+    _attr_has_entity_name = True
+    _attr_name = "Experimental estimate"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+    _attr_icon = "mdi:flask-outline"
+
+    def __init__(self, coordinator: WindowSenseCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_shadow_estimate"
+        self._attr_device_info = {"identifiers": {(DOMAIN, entry.entry_id)}, "name": entry.title}
+
+    @property
+    def native_value(self) -> str:
+        result = self.coordinator.shadow_result
+        if result is None:
+            return "learning"
+        return "open" if result.is_open is True else "closed" if result.is_open is False else "unknown"
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        result = self.coordinator.shadow_result
+        if result is None:
+            return {}
+        return {
+            "score": round(result.score, 3) if result.score is not None else None,
+            "readiness": result.readiness,
+            "reason": result.reason,
+            "contributions": result.contributions,
+            "expected_rate": result.expected_rate,
+            "reference_label": self.coordinator.ground_truth,
+        }

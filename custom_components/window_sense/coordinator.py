@@ -1,6 +1,5 @@
 """DataUpdateCoordinator for WindowSense integration."""
 import logging
-import math
 import time
 from datetime import timedelta
 from typing import Optional, Dict, Any
@@ -18,6 +17,14 @@ from .engine.const import (
     CONF_OUTDOOR_HUMIDITY,
     CONF_REFERENCE_TEMP,
     CONF_HVAC,
+    CONF_CO2,
+    CONF_OUTDOOR_CO2,
+    CONF_OCCUPANCY,
+    CONF_NEAR_WINDOW_TEMP,
+    CONF_HEATING_DEMAND,
+    CONF_GROUND_TRUTH,
+    CONF_SHADOW,
+    CONF_BOOTSTRAP,
     CONF_OPEN_THRESHOLD,
     CONF_CLOSE_THRESHOLD,
     CONF_OPEN_PERSISTENCE,
@@ -33,6 +40,8 @@ from .engine.const import (
 )
 from .engine.features import SensorReading
 from .engine.inference import WindowInferenceEngine, WindowState
+from .engine.predictive import PredictiveEngine, PredictiveResult
+from .telemetry import numeric_state, hvac_action, binary_state
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -79,72 +88,70 @@ class WindowSenseCoordinator(DataUpdateCoordinator[WindowState]):
         self.outdoor_humidity_entity = cfg.get(CONF_OUTDOOR_HUMIDITY)
         self.reference_temp_entity = cfg.get(CONF_REFERENCE_TEMP)
         self.hvac_entity = cfg.get(CONF_HVAC)
+        self.co2_entity = cfg.get(CONF_CO2)
+        self.outdoor_co2_entity = cfg.get(CONF_OUTDOOR_CO2)
+        self.occupancy_entity = cfg.get(CONF_OCCUPANCY)
+        self.near_window_entity = cfg.get(CONF_NEAR_WINDOW_TEMP)
+        self.demand_entity = cfg.get(CONF_HEATING_DEMAND)
+        self.ground_truth_entity = cfg.get(CONF_GROUND_TRUTH)
+        self.shadow_enabled = cfg.get(CONF_SHADOW, False)
+        self.bootstrap_enabled = cfg.get(CONF_BOOTSTRAP, False)
+        self.predictive = PredictiveEngine()
+        self.shadow_result: PredictiveResult | None = None
+        self.ground_truth: bool | None = None
+        if self.outdoor_temp_entity.startswith("weather.") and not self.outdoor_humidity_entity:
+            self.outdoor_humidity_entity = self.outdoor_temp_entity
 
     async def _async_setup(self) -> None:
         """Restore validated baseline parameters; never restore an old window state."""
         try:
             data = await self.store.async_load()
-            if data and data.get("sources") == self._model_sources():
+            if isinstance(data, dict) and data.get("sources") == self._model_sources():
                 self.engine.restore_model(data.get("model"), now=time.time())
+                if self.shadow_enabled:
+                    self.predictive.restore_model(data.get("predictive"), now=time.time())
         except (ValueError, TypeError, OSError):
             _LOGGER.warning("Could not restore Window Sense model; learning again")
 
     def _model_sources(self) -> list[str | None]:
         return [self.indoor_temp_entity, self.outdoor_temp_entity,
                 self.indoor_humidity_entity, self.outdoor_humidity_entity,
-                self.reference_temp_entity, self.hvac_entity]
+                self.reference_temp_entity, self.hvac_entity, self.co2_entity,
+                self.outdoor_co2_entity, self.occupancy_entity, self.near_window_entity,
+                self.demand_entity]
 
     def _stored_data(self) -> dict:
         return {"sources": self._model_sources(),
-                "model": self.engine.export_model()}
+                "model": self.engine.export_model(),
+                "predictive": self.predictive.export_model() if self.shadow_enabled else None}
 
     async def async_save_model(self) -> None:
         """Save compact learned state on unload."""
         if self.engine.last_reading_time is not None:
             await self.store.async_save(self._stored_data())
 
-    def _read_number(self, entity_id: str | None, *, now: float,
-                     max_age: float, temperature: bool = False,
-                     humidity: bool = False) -> tuple[float | None, float | None]:
+    def _fresh_state(self, entity_id: str | None, now: float, max_age: float):
         if not entity_id:
-            return None, None
+            return None
         state = self.hass.states.get(entity_id)
         if state is None:
-            return None, None
+            return None
         stamp = getattr(state, "last_reported", state.last_updated).timestamp()
-        if now - stamp > max_age or stamp > now + 5:
+        return state if -5 <= now - stamp <= max_age else None
+
+    def _read_number(self, entity_id: str | None, *, now: float,
+                     max_age: float, temperature: bool = False,
+                     humidity: bool = False, kind: str | None = None) -> tuple[float | None, float | None]:
+        state = self._fresh_state(entity_id, now, max_age)
+        if state is None:
             return None, None
-        try:
-            value = float(state.state)
-        except (ValueError, TypeError):
-            return None, None
-        if not math.isfinite(value):
-            return None, None
-        if temperature:
-            unit = state.attributes.get("unit_of_measurement")
-            if unit == "°F":
-                value = (value - 32) * 5 / 9
-            elif unit == "K":
-                value -= 273.15
-            elif unit != "°C":
-                return None, None
-            if not -80 <= value <= 80:
-                return None, None
-        if humidity and not 0 <= value <= 100:
-            return None, None
-        return value, stamp
+        value = numeric_state(state, kind or ("temperature" if temperature else "humidity" if humidity else "co2"))
+        stamp = getattr(state, "last_reported", state.last_updated).timestamp()
+        return value, stamp if value is not None else None
 
     def _get_hvac_state(self) -> str | None:
-        if not self.hvac_entity:
-            return None
-        state = self.hass.states.get(self.hvac_entity)
-        if state is None or state.state in ("unknown", "unavailable"):
-            return None
-        if self.hvac_entity.startswith("climate."):
-            action = state.attributes.get("hvac_action")
-        else:
-            action = state.state
-        return action if action in ("heating", "cooling", "idle", "off") else None
+        # HVAC action is stateful (unchanged action need not re-report).
+        return hvac_action(self.hass.states.get(self.hvac_entity)) if self.hvac_entity else None
 
     async def _async_update_data(self) -> WindowState:
         """Evaluate new measurements, preserving source report times."""
@@ -157,6 +164,8 @@ class WindowSenseCoordinator(DataUpdateCoordinator[WindowState]):
         )
         if indoor is None or outdoor is None or stamp is None:
             self.engine.invalidate_observations()
+            self.predictive.previous = None
+            self.shadow_result = None
             self._last_indoor_report = None
             raise UpdateFailed("Required temperature data missing, invalid or stale")
         if self._last_indoor_report is not None and stamp <= self._last_indoor_report:
@@ -164,6 +173,10 @@ class WindowSenseCoordinator(DataUpdateCoordinator[WindowState]):
                 return self.data
             raise UpdateFailed("Waiting for a new indoor temperature report")
 
+        action = self._get_hvac_state()
+        demand = self._read_number(self.demand_entity, now=now, max_age=900, kind="demand")[0]
+        if demand is not None and action == "cooling":
+            demand = -demand
         reading = SensorReading(
             timestamp=stamp,
             indoor_temp=indoor,
@@ -177,12 +190,21 @@ class WindowSenseCoordinator(DataUpdateCoordinator[WindowState]):
             reference_temp=self._read_number(
                 self.reference_temp_entity, now=now, max_age=900, temperature=True
             )[0],
-            hvac_state=self._get_hvac_state(),
+            hvac_state=action,
+            co2=self._read_number(self.co2_entity, now=now, max_age=900, kind="co2")[0],
+            outdoor_co2=self._read_number(self.outdoor_co2_entity, now=now, max_age=5400, kind="co2")[0],
+            occupancy=binary_state(self.hass.states.get(self.occupancy_entity)) if self.occupancy_entity else None,
+            heating_power=demand,
+            near_window_temp=self._read_number(self.near_window_entity, now=now, max_age=900, temperature=True)[0],
         )
         try:
             result = self.engine.process_reading(reading)
         except ValueError as err:
             raise UpdateFailed(str(err)) from err
+        if self.shadow_enabled:
+            self.shadow_result = self.predictive.process_reading(reading)
+        # Ground truth is exclusively for evaluation, never an input to either engine.
+        self.ground_truth = binary_state(self.hass.states.get(self.ground_truth_entity)) if self.ground_truth_entity else None
         self._last_indoor_report = stamp
         if now - self._last_saved >= 600:
             self.store.async_delay_save(self._stored_data, 30)

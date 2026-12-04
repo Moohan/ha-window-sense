@@ -1,136 +1,93 @@
-"""Config flow for WindowSense integration."""
-import logging
-from typing import Any, Dict, Optional
+"""Configure or reconfigure a Window Sense room."""
+from __future__ import annotations
+
+from typing import Any
 
 import voluptuous as vol
 from homeassistant import config_entries
-from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .engine.const import (
-    DOMAIN,
-    CONF_INDOOR_TEMP,
-    CONF_OUTDOOR_TEMP,
-    CONF_INDOOR_HUMIDITY,
-    CONF_OUTDOOR_HUMIDITY,
-    CONF_REFERENCE_TEMP,
-    CONF_HVAC,
-    CONF_OPEN_THRESHOLD,
-    CONF_CLOSE_THRESHOLD,
-    CONF_OPEN_PERSISTENCE,
-    CONF_CLOSE_PERSISTENCE,
-    CONF_BASELINE_LEARNING_RATE,
-    CONF_CHANGE_POINT_SENSITIVITY,
-    DEFAULT_OPEN_THRESHOLD,
-    DEFAULT_CLOSE_THRESHOLD,
-    DEFAULT_OPEN_PERSISTENCE,
-    DEFAULT_CLOSE_PERSISTENCE,
-    DEFAULT_BASELINE_LEARNING_RATE,
-    DEFAULT_CHANGE_POINT_SENSITIVITY,
+    DOMAIN, CONF_NAME, CONF_INDOOR_TEMP, CONF_OUTDOOR_TEMP,
+    CONF_INDOOR_HUMIDITY, CONF_OUTDOOR_HUMIDITY, CONF_REFERENCE_TEMP,
+    CONF_HVAC, CONF_CO2, CONF_OUTDOOR_CO2, CONF_OCCUPANCY, CONF_NEAR_WINDOW_TEMP,
+    CONF_HEATING_DEMAND, CONF_GROUND_TRUTH, CONF_SHADOW, CONF_BOOTSTRAP,
 )
+from .telemetry import numeric_state
 
-_LOGGER = logging.getLogger(__name__)
+TEMPERATURE_KEYS = (CONF_INDOOR_TEMP, CONF_OUTDOOR_TEMP, CONF_REFERENCE_TEMP, CONF_NEAR_WINDOW_TEMP)
+OPTIONAL_FIELDS = {
+    CONF_INDOOR_HUMIDITY: ("sensor", "humidity"),
+    CONF_OUTDOOR_HUMIDITY: ("sensor", "humidity"),
+    CONF_REFERENCE_TEMP: ("sensor", "temperature"),
+    CONF_HVAC: (["climate", "sensor"], None),
+    CONF_CO2: ("sensor", "carbon_dioxide"),
+    CONF_OUTDOOR_CO2: ("sensor", "carbon_dioxide"),
+    CONF_OCCUPANCY: ("binary_sensor", None),
+    CONF_NEAR_WINDOW_TEMP: ("sensor", "temperature"),
+    CONF_HEATING_DEMAND: (["sensor", "number"], None),
+    CONF_GROUND_TRUTH: ("binary_sensor", None),
+}
+
+
+def entity_selector(domain, device_class=None):
+    kwargs = {"domain": domain}
+    if device_class:
+        kwargs["device_class"] = device_class
+    return selector.EntitySelector(selector.EntitySelectorConfig(**kwargs))
+
+
+def schema(values: dict[str, Any]) -> vol.Schema:
+    fields = {
+        vol.Required(CONF_NAME, default=values.get(CONF_NAME, "Window Sense")): selector.TextSelector(),
+        vol.Required(CONF_INDOOR_TEMP, description={"suggested_value": values.get(CONF_INDOOR_TEMP)}): entity_selector("sensor", "temperature"),
+        vol.Required(CONF_OUTDOOR_TEMP, description={"suggested_value": values.get(CONF_OUTDOOR_TEMP)}): entity_selector(["sensor", "weather"]),
+    }
+    for key, (domain, device_class) in OPTIONAL_FIELDS.items():
+        marker = vol.Optional(key, description={"suggested_value": values[key]}) if values.get(key) else vol.Optional(key)
+        fields[marker] = entity_selector(domain, device_class)
+    fields[vol.Optional(CONF_SHADOW, default=values.get(CONF_SHADOW, False))] = selector.BooleanSelector()
+    fields[vol.Optional(CONF_BOOTSTRAP, default=values.get(CONF_BOOTSTRAP, False))] = selector.BooleanSelector()
+    return vol.Schema(fields)
 
 
 class WindowSenseConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
-    """Handles UI configuration for WindowSense."""
+    """One helper per named room; optional channels improve the experiment."""
 
     VERSION = 1
 
-    async def async_step_user(
-        self, user_input: Optional[Dict[str, Any]] = None
-    ) -> config_entries.ConfigFlowResult:
-        """Step 1: Select room sensors."""
-        errors: Dict[str, str] = {}
+    def _validate(self, data: dict, excluded_entry_id: str | None = None) -> dict:
+        errors = {}
+        if not data.get(CONF_NAME, "").strip():
+            errors[CONF_NAME] = "invalid_name"
+        for key in (CONF_INDOOR_TEMP, CONF_OUTDOOR_TEMP):
+            if numeric_state(self.hass.states.get(data[key]), "temperature") is None:
+                errors[key] = "invalid_temperature"
+        ids = [data[key] for key in TEMPERATURE_KEYS if data.get(key)]
+        if len(ids) != len(set(ids)):
+            errors["base"] = "duplicate_sources"
+        for entry in self._async_current_entries():
+            if entry.entry_id != excluded_entry_id and entry.data.get(CONF_INDOOR_TEMP) == data[CONF_INDOOR_TEMP]:
+                errors["base"] = "already_configured"
+        return errors
 
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
+        errors = {}
         if user_input is not None:
-            title = user_input.get(CONF_INDOOR_TEMP, "").split(".")[-1].replace("_temperature", "").title()
-            title = f"{title} Window Sense"
-            return self.async_create_entry(title=title, data=user_input)
+            errors = self._validate(user_input)
+            if not errors:
+                return self.async_create_entry(title=user_input[CONF_NAME].strip(), data=user_input)
+        return self.async_show_form(step_id="user", data_schema=schema(user_input or {}), errors=errors)
 
-        schema = vol.Schema({
-            vol.Required(CONF_INDOOR_TEMP): selector.EntitySelector(
-                selector.EntitySelectorConfig(domain="sensor", device_class="temperature")
-            ),
-            vol.Required(CONF_OUTDOOR_TEMP): selector.EntitySelector(
-                selector.EntitySelectorConfig(domain="sensor", device_class="temperature")
-            ),
-            vol.Optional(CONF_INDOOR_HUMIDITY): selector.EntitySelector(
-                selector.EntitySelectorConfig(domain="sensor", device_class="humidity")
-            ),
-            vol.Optional(CONF_OUTDOOR_HUMIDITY): selector.EntitySelector(
-                selector.EntitySelectorConfig(domain="sensor", device_class="humidity")
-            ),
-            vol.Optional(CONF_REFERENCE_TEMP): selector.EntitySelector(
-                selector.EntitySelectorConfig(domain="sensor", device_class="temperature")
-            ),
-            vol.Optional(CONF_HVAC): selector.EntitySelector(
-                selector.EntitySelectorConfig(domain=["climate", "sensor"])
-            ),
-        })
-
-        return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
-
-    @staticmethod
-    @callback
-    def async_get_options_flow(
-        config_entry: config_entries.ConfigEntry,
-    ) -> config_entries.OptionsFlow:
-        return WindowSenseOptionsFlowHandler(config_entry)
-
-
-class WindowSenseOptionsFlowHandler(config_entries.OptionsFlow):
-    """Handles options and parameter tuning flow for an existing WindowSense entry."""
-
-    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
-        self.config_entry = config_entry
-
-    async def async_step_init(
-        self, user_input: Optional[Dict[str, Any]] = None
-    ) -> config_entries.ConfigFlowResult:
+    async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
+        entry = self._get_reconfigure_entry()
+        errors = {}
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
-
-        opts = self.config_entry.options
-        data = self.config_entry.data
-
-        schema = vol.Schema({
-            vol.Optional(
-                CONF_OPEN_THRESHOLD,
-                default=opts.get(CONF_OPEN_THRESHOLD, data.get(CONF_OPEN_THRESHOLD, DEFAULT_OPEN_THRESHOLD)),
-            ): selector.NumberSelector(
-                selector.NumberSelectorConfig(min=0.50, max=0.95, step=0.05, mode="slider")
-            ),
-            vol.Optional(
-                CONF_OPEN_PERSISTENCE,
-                default=opts.get(CONF_OPEN_PERSISTENCE, data.get(CONF_OPEN_PERSISTENCE, DEFAULT_OPEN_PERSISTENCE)),
-            ): selector.NumberSelector(
-                selector.NumberSelectorConfig(min=1, max=10, step=1, mode="slider")
-            ),
-            vol.Optional(
-                CONF_CLOSE_THRESHOLD,
-                default=opts.get(CONF_CLOSE_THRESHOLD, data.get(CONF_CLOSE_THRESHOLD, DEFAULT_CLOSE_THRESHOLD)),
-            ): selector.NumberSelector(
-                selector.NumberSelectorConfig(min=0.10, max=0.45, step=0.05, mode="slider")
-            ),
-            vol.Optional(
-                CONF_CLOSE_PERSISTENCE,
-                default=opts.get(CONF_CLOSE_PERSISTENCE, data.get(CONF_CLOSE_PERSISTENCE, DEFAULT_CLOSE_PERSISTENCE)),
-            ): selector.NumberSelector(
-                selector.NumberSelectorConfig(min=3, max=20, step=1, mode="slider")
-            ),
-            vol.Optional(
-                CONF_BASELINE_LEARNING_RATE,
-                default=opts.get(CONF_BASELINE_LEARNING_RATE, data.get(CONF_BASELINE_LEARNING_RATE, DEFAULT_BASELINE_LEARNING_RATE)),
-            ): selector.NumberSelector(
-                selector.NumberSelectorConfig(min=0.01, max=0.15, step=0.01, mode="slider")
-            ),
-            vol.Optional(
-                CONF_CHANGE_POINT_SENSITIVITY,
-                default=opts.get(CONF_CHANGE_POINT_SENSITIVITY, data.get(CONF_CHANGE_POINT_SENSITIVITY, DEFAULT_CHANGE_POINT_SENSITIVITY)),
-            ): selector.NumberSelector(
-                selector.NumberSelectorConfig(min=0.6, max=2.0, step=0.1, mode="slider")
-            ),
-        })
-
-        return self.async_show_form(step_id="init", data_schema=schema)
+            errors = self._validate(user_input, entry.entry_id)
+            if not errors:
+                return self.async_update_reload_and_abort(entry, data=user_input, title=user_input[CONF_NAME].strip())
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=schema(user_input or {**entry.data, CONF_NAME: entry.title}),
+            errors=errors,
+        )
